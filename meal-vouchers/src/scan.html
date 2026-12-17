@@ -30,9 +30,12 @@
   <div id="scanner" class="hidden">
     <div class="card">
       <b id="who"></b> · <a href="#" id="logout">החלפת עסק</a>
-      <video id="video" playsinline muted></video>
-      <div class="row"><button id="camBtn">הפעל מצלמה</button></div>
-      <p class="muted" id="camHint">כוון את המצלמה אל קוד ה-QR של הקופון.</p>
+      <div class="row"><button id="photoBtn">📷 צלם את השובר</button></div>
+      <input id="photo" type="file" accept="image/*" capture="environment" class="hidden">
+      <p class="muted" id="photoHint">צלם את קוד ה-QR מקרוב ואשר את התמונה.</p>
+      <video id="video" class="hidden" playsinline muted></video>
+      <div class="row"><button id="camBtn" class="sec">סריקה רציפה (דורש הרשאת מצלמה)</button></div>
+      <p class="muted" id="camHint"></p>
     </div>
     <div class="card">
       <h2>הקלדה ידנית</h2>
@@ -95,15 +98,44 @@ async function redeem(code) {
 }
 $('manualBtn').onclick = () => { const c = $('manual').value; if (c.trim() && !busy) redeem(c); };
 
+// צילום דרך אפליקציית המצלמה של הטלפון: לא דורש הרשאת מצלמה לאתר, ולכן עובד גם כש-Chrome חוסם בקשות הרשאה
+async function readPhoto(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  try {
+    img.src = url; await img.decode();
+    const W = img.naturalWidth, H = img.naturalHeight, c = $('work'), x = c.getContext('2d', { willReadFrequently: true });
+    for (const crop of [1, 0.7, 0.45]) for (const max of [1000, 1600, 600]) {
+      const sw = W * crop, sh = H * crop, k = Math.min(1, max / Math.max(sw, sh));
+      c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+      x.drawImage(img, (W - sw) / 2, (H - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+      const q = jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+      if (q && q.data.trim()) return q.data.trim().toUpperCase();
+    }
+    return null;
+  } finally { URL.revokeObjectURL(url); }
+}
+$('photoBtn').onclick = () => { stopCam(); $('photo').value = ''; $('photo').click(); };
+$('photo').onchange = async () => {
+  const f = $('photo').files[0]; if (!f || busy) return;
+  const hint = $('photoHint'); hint.textContent = 'קורא את הקוד…'; $('photoBtn').disabled = true;
+  let code = null;
+  try { code = await readPhoto(f); } catch (e) {}
+  $('photoBtn').disabled = false;
+  hint.textContent = 'צלם את קוד ה-QR מקרוב ואשר את התמונה.';
+  if (!code) { hint.textContent = 'לא זוהה קוד בתמונה. צלם שוב מקרוב ובלי השתקפות, או הקלד את הקוד למטה.'; return; }
+  if (!/^[A-Z2-9]{12}$/.test(code)) return show('bad', '❌', 'קוד לא מוכר', ['זה לא קוד של שובר ארוחה']);
+  redeem(code);
+};
+
 async function startCam() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-  } catch (e) { $('camHint').textContent = 'אין הרשאת מצלמה. אפשר להקליד את הקוד ידנית.'; return; }
-  const v = $('video'); v.srcObject = stream; await v.play();
+  } catch (e) { $('camHint').textContent = 'הטלפון חוסם את המצלמה באתר. לחץ למעלה על "צלם את השובר".'; return; }
+  const v = $('video'); v.classList.remove('hidden'); v.srcObject = stream; await v.play();
   $('camBtn').classList.add('hidden'); $('camHint').textContent = 'סורק…';
   requestAnimationFrame(tick);
 }
-function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('camBtn').classList.remove('hidden'); }
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('video').classList.add('hidden'); $('camHint').textContent = ''; $('camBtn').classList.remove('hidden'); }
 $('camBtn').onclick = startCam;
 function tick() {
   if (!stream) return;
