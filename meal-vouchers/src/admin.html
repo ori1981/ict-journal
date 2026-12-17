@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>קופוני ארוחה - ניהול</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>🍽️ קופוני ארוחה ליישוב · ניהול</header>
+<main>
+  <div id="gate" class="card hidden">
+    <h2 id="gateTitle"></h2>
+    <p class="muted" id="gateHint"></p>
+    <label for="pw">סיסמת מנהל</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <div class="row"><button id="gateBtn"></button></div>
+    <div id="gateErr" class="err"></div>
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="tabs">
+      <button data-tab="create" class="on">קופון חדש</button>
+      <button data-tab="list">קופונים</button>
+      <button data-tab="biz">עסקים</button>
+    </div>
+
+    <section id="tab-create">
+      <div class="card">
+        <h2>יצירת קופון</h2>
+        <label for="family">שם משפחה</label>
+        <input id="family" placeholder="למשל: כהן">
+        <label for="phone">טלפון בוואטסאפ (לא נשמר)</label>
+        <input id="phone" type="tel" inputmode="tel" placeholder="050-1234567">
+        <label for="bizSel">עסק</label>
+        <select id="bizSel"></select>
+        <label for="exp">תוקף עד (לא חובה)</label>
+        <input id="exp" type="date">
+        <div id="dupWarn" class="warn hidden"></div>
+        <div class="row"><button id="createBtn">צור קופון</button></div>
+        <div id="createErr" class="err"></div>
+      </div>
+      <div id="result" class="card hidden">
+        <h2>הקופון מוכן ✅</h2>
+        <canvas id="cv" class="preview"></canvas>
+        <div class="row">
+          <button id="shareBtn">שלח בוואטסאפ</button>
+          <button id="dlBtn" class="sec">הורד תמונה</button>
+        </div>
+        <p class="muted" id="shareHint"></p>
+      </div>
+    </section>
+
+    <section id="tab-list" class="hidden">
+      <div class="card">
+        <h2>סיכום לפי עסק</h2>
+        <div id="summary"></div>
+      </div>
+      <div class="card">
+        <h2>כל הקופונים</h2>
+        <div id="vlist" class="muted">טוען…</div>
+      </div>
+    </section>
+
+    <section id="tab-biz" class="hidden">
+      <div class="card">
+        <h2>עסקים</h2>
+        <div id="blist"></div>
+      </div>
+      <div class="card">
+        <h2>הוספת עסק</h2>
+        <label for="bname">שם העסק</label>
+        <input id="bname" placeholder="חומוס הכפר">
+        <label for="bpin">קוד סודי לבעל העסק (4 ספרות ומעלה)</label>
+        <input id="bpin" inputmode="numeric" placeholder="למשל 4821">
+        <div class="row"><button id="addBizBtn">הוסף עסק</button></div>
+        <div id="bizErr" class="err"></div>
+        <p class="muted">בעל העסק יפתח את דף הסריקה, יבחר את העסק ויזין את הקוד הסודי פעם אחת.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<script>/*QRLIB*/</script>
+<script>/*COMMON*/</script>
+<script>
+let PW = sessionStorage.getItem('pw') || '';
+let businesses = [], vouchers = [], current = null;
+
+function errText(e) {
+  const m = String(e.message || e);
+  if (m.includes('unauthorized')) return 'סיסמה שגויה';
+  if (m.includes('password_too_short')) return 'הסיסמה חייבת להיות לפחות 6 תווים';
+  if (m.includes('pin_too_short')) return 'הקוד הסודי חייב להיות לפחות 4 תווים';
+  if (m.includes('name_required')) return 'חסר שם עסק';
+  if (m.includes('family_required')) return 'חסר שם משפחה';
+  if (m.includes('duplicate') || m.includes('unique')) return 'עסק בשם הזה כבר קיים';
+  if (m.includes('network')) return 'אין חיבור לאינטרנט';
+  return 'שגיאה: ' + m;
+}
+
+async function boot() {
+  let isSet = false;
+  try { isSet = await rpc('app_status'); } catch (e) { $('gate').classList.remove('hidden'); $('gateTitle').textContent = 'שגיאת חיבור'; $('gateErr').textContent = errText(e); return; }
+  if (isSet && PW) {
+    try { await rpc('admin_check', { pw: PW }); return enter(); } catch (e) { PW = ''; sessionStorage.removeItem('pw'); }
+  }
+  $('gate').classList.remove('hidden');
+  $('app').classList.add('hidden');
+  if (!isSet) {
+    $('gateTitle').textContent = 'הגדרה ראשונה: בחר סיסמת מנהל';
+    $('gateHint').textContent = 'הסיסמה הזו תגן על יצירת הקופונים. לפחות 6 תווים. אי אפשר לשחזר אותה, אז שמור אותה.';
+    $('gateBtn').textContent = 'שמור סיסמה';
+    $('gateBtn').onclick = async () => {
+      const p = $('pw').value;
+      try { await rpc('admin_setup', { pw: p }); PW = p; sessionStorage.setItem('pw', p); enter(); }
+      catch (e) { $('gateErr').textContent = errText(e); }
+    };
+  } else {
+    $('gateTitle').textContent = 'כניסת מנהל';
+    $('gateHint').textContent = '';
+    $('gateBtn').textContent = 'כניסה';
+    $('gateBtn').onclick = async () => {
+      const p = $('pw').value;
+      $('gateBtn').disabled = true;
+      try { await rpc('admin_check', { pw: p }); PW = p; sessionStorage.setItem('pw', p); enter(); }
+      catch (e) { $('gateErr').textContent = errText(e); }
+      $('gateBtn').disabled = false;
+    };
+  }
+}
+$('pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('gateBtn').click(); });
+
+async function enter() {
+  $('gate').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  await loadAll();
+}
+async function loadAll() {
+  try {
+    [businesses, vouchers] = await Promise.all([rpc('admin_businesses', { pw: PW }), rpc('admin_vouchers', { pw: PW })]);
+  } catch (e) { alert(errText(e)); return; }
+  renderBizSelect(); renderBizList(); renderVouchers(); checkDup();
+}
+
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  for (const t of ['create', 'list', 'biz']) $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab);
+  if (b.dataset.tab !== 'create') loadAll();
+}));
+
+function renderBizSelect() {
+  const sel = $('bizSel'), keep = sel.value;
+  sel.replaceChildren();
+  const act = businesses.filter(b => b.active);
+  if (!act.length) sel.append(el('option', { value: '' }, 'הוסף קודם עסק בלשונית "עסקים"'));
+  for (const b of act) sel.append(el('option', { value: b.id }, b.name));
+  if (keep) sel.value = keep;
+}
+function renderBizList() {
+  const box = $('blist'); box.replaceChildren();
+  if (!businesses.length) box.append(el('p', { class: 'muted' }, 'עדיין אין עסקים.'));
+  for (const b of businesses) {
+    box.append(el('div', { class: 'item' }, el('b', {}, b.name), ' ',
+      el('button', { class: 'sec', onclick: () => resetPin(b) }, 'שינוי קוד סודי')));
+  }
+}
+async function resetPin(b) {
+  const p = prompt('קוד סודי חדש עבור ' + b.name + ' (4 ספרות ומעלה):');
+  if (!p) return;
+  try { await rpc('admin_set_business_pin', { pw: PW, p_id: b.id, p_pin: p }); alert('הקוד עודכן'); }
+  catch (e) { alert(errText(e)); }
+}
+$('addBizBtn').onclick = async () => {
+  $('bizErr').textContent = '';
+  try {
+    await rpc('admin_add_business', { pw: PW, p_name: $('bname').value, p_pin: $('bpin').value });
+    $('bname').value = ''; $('bpin').value = ''; await loadAll();
+  } catch (e) { $('bizErr').textContent = errText(e); }
+};
+
+function status(v) {
+  if (v.redeemed_at) return ['b-used', 'נוצל ' + fmtDate(v.redeemed_at)];
+  if (v.expires_at && new Date(v.expires_at) < new Date()) return ['b-exp', 'פג תוקף'];
+  return ['b-wait', 'ממתין לשימוש'];
+}
+function renderVouchers() {
+  const sum = $('summary'); sum.replaceChildren();
+  for (const b of businesses) {
+    const mine = vouchers.filter(v => v.business_id === b.id);
+    sum.append(el('div', { class: 'item' }, el('b', {}, b.name),
+      ' · הונפקו ' + mine.length + ' · נוצלו ' + mine.filter(v => v.redeemed_at).length));
+  }
+  if (!businesses.length) sum.append(el('span', { class: 'muted' }, '—'));
+  const box = $('vlist'); box.replaceChildren();
+  if (!vouchers.length) { box.textContent = 'עדיין לא נוצרו קופונים.'; return; }
+  for (const v of vouchers) {
+    const [cls, txt] = status(v);
+    const acts = el('div', { class: 'row' },
+      el('button', { class: 'sec', onclick: () => showVoucher(v, true) }, 'שלח שוב'));
+    if (!v.redeemed_at) acts.append(el('button', { class: 'bad', onclick: () => cancelV(v) }, 'בטל קופון'));
+    box.append(el('div', { class: 'item' },
+      el('b', {}, 'משפחת ' + v.family_name), ' · ' + v.business_name + ' ',
+      el('span', { class: 'badge ' + cls }, txt),
+      el('div', { class: 'muted' }, 'נוצר ' + fmtDate(v.created_at)), acts));
+  }
+}
+async function cancelV(v) {
+  if (!confirm('לבטל את הקופון של משפחת ' + v.family_name + '? הקוד יפסיק לעבוד.')) return;
+  try { await rpc('admin_cancel_voucher', { pw: PW, p_id: v.id }); await loadAll(); } catch (e) { alert(errText(e)); }
+}
+
+function checkDup() {
+  const name = $('family').value.trim(), w = $('dupWarn');
+  const prev = name ? vouchers.filter(v => v.family_name === name) : [];
+  w.classList.toggle('hidden', !prev.length);
+  if (prev.length) w.textContent = '⚠️ משפחת ' + name + ' כבר קיבלה ' + prev.length + ' קופונ' + (prev.length > 1 ? 'ים' : '') + ' (האחרון: ' + fmtDate(prev[0].created_at) + ').';
+}
+$('family').addEventListener('input', checkDup);
+
+$('createBtn').onclick = async () => {
+  $('createErr').textContent = '';
+  const family = $('family').value.trim(), biz = $('bizSel').value;
+  if (!family) { $('createErr').textContent = 'חסר שם משפחה'; return; }
+  if (!biz) { $('createErr').textContent = 'בחר עסק'; return; }
+  const exp = $('exp').value ? new Date($('exp').value + 'T23:59:59').toISOString() : null;
+  $('createBtn').disabled = true;
+  try {
+    const r = await rpc('admin_create_voucher', { pw: PW, p_family: family, p_business: biz, p_expires: exp });
+    const row = Array.isArray(r) ? r[0] : r;
+    const b = businesses.find(x => x.id === biz);
+    current = { token: row.token, family, business_name: b.name, expires_at: exp, phone: $('phone').value };
+    await drawCard(current);
+    $('result').classList.remove('hidden');
+    $('result').scrollIntoView({ behavior: 'smooth' });
+    $('family').value = ''; $('phone').value = ''; $('exp').value = '';
+    const [bs, vs] = await Promise.all([rpc('admin_businesses', { pw: PW }), rpc('admin_vouchers', { pw: PW })]);
+    businesses = bs; vouchers = vs; renderVouchers(); checkDup();
+  } catch (e) { $('createErr').textContent = errText(e); }
+  $('createBtn').disabled = false;
+};
+
+function showVoucher(v, switchTab) {
+  current = { token: v.token, family: v.family_name, business_name: v.business_name, expires_at: v.expires_at, phone: '' };
+  if (switchTab) document.querySelector('[data-tab=create]').click();
+  drawCard(current).then(() => { $('result').classList.remove('hidden'); $('result').scrollIntoView({ behavior: 'smooth' }); });
+}
+
+async function drawCard(c) {
+  const cv = $('cv'), W = 800, H = 1100, ctx = cv.getContext('2d');
+  cv.width = W; cv.height = H;
+  ctx.direction = 'rtl'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#faf6ef'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#c2571a'; ctx.fillRect(0, 0, W, 190);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 72px "Segoe UI",Arial,sans-serif';
+  ctx.fillText('שובר ארוחה', W / 2, 120);
+  ctx.fillStyle = '#2b2118'; ctx.font = 'bold 60px "Segoe UI",Arial,sans-serif';
+  ctx.fillText(c.business_name, W / 2, 290);
+  ctx.font = '44px "Segoe UI",Arial,sans-serif'; ctx.fillStyle = '#7a6a5a';
+  ctx.fillText('עבור משפחת ' + c.family, W / 2, 360);
+  const qr = qrcode(0, 'M'); qr.addData(c.token); qr.make();
+  const n = qr.getModuleCount(), box = 380, quiet = 28, size = Math.floor(box / n);
+  const qs = size * n, x0 = (W - qs) / 2, y0 = 410 + quiet;
+  ctx.fillStyle = '#fff'; ctx.fillRect(x0 - quiet, y0 - quiet, qs + 2 * quiet, qs + 2 * quiet);
+  ctx.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) ctx.fillRect(x0 + k * size, y0 + r * size, size, size);
+  ctx.direction = 'ltr'; ctx.fillStyle = '#2b2118'; ctx.font = 'bold 52px "Courier New",monospace';
+  const t = c.token.replace(/(.{4})/g, '$1 ').trim();
+  ctx.fillText(t, W / 2, y0 + qs + quiet + 75);
+  ctx.direction = 'rtl'; ctx.font = '36px "Segoe UI",Arial,sans-serif'; ctx.fillStyle = '#7a6a5a';
+  ctx.fillText('הציגו את הקוד לבעל העסק לסריקה', W / 2, 995);
+  ctx.fillText('שימוש חד-פעמי' + (c.expires_at ? ' · תקף עד ' + new Date(c.expires_at).toLocaleDateString('he-IL') : ''), W / 2, 1050);
+  $('shareHint').textContent = '';
+}
+
+function blobOf() { return new Promise(r => $('cv').toBlob(r, 'image/png')); }
+function waNumber(p) {
+  let d = (p || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('0')) d = '972' + d.slice(1);
+  return d;
+}
+function download(blob, name) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+$('dlBtn').onclick = async () => download(await blobOf(), 'voucher-' + current.family + '.png');
+$('shareBtn').onclick = async () => {
+  const blob = await blobOf();
+  const file = new File([blob], 'voucher.png', { type: 'image/png' });
+  const text = 'שלום משפחת ' + current.family + '! 🎁 קיבלתם ארוחה ב' + current.business_name + ' מהיישוב. הציגו את הקוד בעסק לסריקה. שימוש חד-פעמי.';
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  download(blob, 'voucher-' + current.family + '.png');
+  const num = waNumber(current.phone);
+  window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(text), '_blank');
+  $('shareHint').textContent = 'התמונה ירדה למכשיר ווואטסאפ נפתח. צרף את התמונה להודעה ושלח.';
+};
+
+boot();
+</script>
+</body>
+</html>

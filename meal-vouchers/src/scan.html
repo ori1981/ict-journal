@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>סריקת קופון</title>
+<style>/*STYLE*/
+#video{width:100%;border-radius:14px;background:#000;max-height:55vh;object-fit:cover}
+#overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;padding:24px;z-index:10}
+#overlay.ok{background:var(--ok)}#overlay.bad{background:var(--bad)}
+#overlay .big{font-size:84px;line-height:1}
+#overlay h1{font-size:34px;margin:10px 0}
+#overlay p{font-size:22px;margin:4px 0}
+#overlay button{margin-top:26px;background:#fff;color:#222;font-size:22px;padding:14px 30px}
+</style>
+</head>
+<body>
+<header>📷 סריקת קופון</header>
+<main>
+  <div id="setup" class="card">
+    <h2>כניסת בעל עסק</h2>
+    <label for="bizSel">העסק</label>
+    <select id="bizSel"></select>
+    <label for="pin">קוד סודי</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+    <div class="row"><button id="saveBtn">התחל</button></div>
+    <div id="setupErr" class="err"></div>
+  </div>
+
+  <div id="scanner" class="hidden">
+    <div class="card">
+      <b id="who"></b> · <a href="#" id="logout">החלפת עסק</a>
+      <video id="video" playsinline muted></video>
+      <div class="row"><button id="camBtn">הפעל מצלמה</button></div>
+      <p class="muted" id="camHint">כוון את המצלמה אל קוד ה-QR של הקופון.</p>
+    </div>
+    <div class="card">
+      <h2>הקלדה ידנית</h2>
+      <input id="manual" placeholder="XXXX XXXX XXXX" autocapitalize="characters" dir="ltr">
+      <div class="row"><button id="manualBtn" class="sec">בדוק קוד</button></div>
+    </div>
+  </div>
+</main>
+<div id="overlay" class="hidden"></div>
+<canvas id="work" class="hidden"></canvas>
+<script>/*JSQR*/</script>
+<script>/*COMMON*/</script>
+<script>
+let biz = null, pin = '', stream = null, busy = false, lastCode = '', lastAt = 0;
+
+async function boot() {
+  try {
+    const list = await rpc('public_businesses');
+    const sel = $('bizSel');
+    if (!list.length) sel.append(el('option', { value: '' }, 'אין עסקים רשומים'));
+    for (const b of list) sel.append(el('option', { value: b.id }, b.name));
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('mv-biz') || 'null'); } catch (e) {}
+    if (saved && list.some(b => b.id === saved.id)) { sel.value = saved.id; $('pin').value = saved.pin; }
+  } catch (e) { $('setupErr').textContent = 'אין חיבור לאינטרנט'; }
+}
+$('saveBtn').onclick = () => {
+  const sel = $('bizSel');
+  if (!sel.value || !$('pin').value) { $('setupErr').textContent = 'בחר עסק והזן קוד'; return; }
+  biz = { id: sel.value, name: sel.options[sel.selectedIndex].text }; pin = $('pin').value;
+  try { localStorage.setItem('mv-biz', JSON.stringify({ id: biz.id, pin })); } catch (e) {}
+  $('setup').classList.add('hidden'); $('scanner').classList.remove('hidden');
+  $('who').textContent = biz.name;
+};
+$('logout').onclick = (e) => {
+  e.preventDefault(); stopCam();
+  try { localStorage.removeItem('mv-biz'); } catch (x) {}
+  $('pin').value = ''; $('scanner').classList.add('hidden'); $('setup').classList.remove('hidden');
+};
+
+function show(kind, big, title, lines) {
+  const o = $('overlay'); o.className = kind; o.replaceChildren(
+    el('div', { class: 'big' }, big), el('h1', {}, title), ...lines.map(l => el('p', {}, l)),
+    el('button', { onclick: () => { o.className = 'hidden'; busy = false; } }, 'סרוק הבא'));
+  if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? 150 : [100, 80, 100]);
+}
+async function redeem(code) {
+  busy = true;
+  let r;
+  try { r = await rpc('redeem_voucher', { p_business: biz.id, p_pin: pin, p_token: code }); }
+  catch (e) { return show('bad', '⚠️', 'אין חיבור', ['נסה שוב']); }
+  switch (r.status) {
+    case 'ok': return show('ok', '✅', 'קופון תקף', ['משפחת ' + r.family, 'הקופון נוצל. אפשר להגיש ארוחה.']);
+    case 'used': return show('bad', '⛔', 'הקופון כבר נוצל', ['משפחת ' + r.family, fmtDate(r.redeemed_at)]);
+    case 'expired': return show('bad', '⌛', 'פג תוקף', ['משפחת ' + r.family]);
+    case 'wrong_business': return show('bad', '🚫', 'קופון לעסק אחר', ['הקופון הזה שייך ל' + r.business]);
+    case 'bad_pin': return show('bad', '🔒', 'הקוד הסודי שגוי', ['לחץ "החלפת עסק" והזן שוב']);
+    default: return show('bad', '❌', 'קוד לא מוכר', ['בדוק שהקוד נכון']);
+  }
+}
+$('manualBtn').onclick = () => { const c = $('manual').value; if (c.trim() && !busy) redeem(c); };
+
+async function startCam() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch (e) { $('camHint').textContent = 'אין הרשאת מצלמה. אפשר להקליד את הקוד ידנית.'; return; }
+  const v = $('video'); v.srcObject = stream; await v.play();
+  $('camBtn').classList.add('hidden'); $('camHint').textContent = 'סורק…';
+  requestAnimationFrame(tick);
+}
+function stopCam() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('camBtn').classList.remove('hidden'); }
+$('camBtn').onclick = startCam;
+function tick() {
+  if (!stream) return;
+  const v = $('video');
+  if (!busy && v.readyState === v.HAVE_ENOUGH_DATA) {
+    const c = $('work'), w = c.width = v.videoWidth, h = c.height = v.videoHeight, x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(v, 0, 0, w, h);
+    const q = jsQR(x.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+    if (q && /^[A-Z2-9]{12}$/.test(q.data.trim().toUpperCase()) && (q.data !== lastCode || Date.now() - lastAt > 4000)) {
+      lastCode = q.data; lastAt = Date.now(); redeem(q.data);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+boot();
+</script>
+</body>
+</html>
