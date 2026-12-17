@@ -8,5 +8,5 @@ def build(src,out,subs):
     t=t.replace('/*STYLE*/',css)
     for k,v in subs.items(): t=t.replace('/*%s*/'%k,v.replace('</script>','<\\/script>'))
     open(out,'w').write(t)
-build('src/admin.html','index.html',{'QRLIB':qr,'COMMON':common})
+build('src/admin.html','index.html',{'FONTS':open('src/fonts.css').read(),'QRLIB':qr,'COMMON':common})
 build('src/scan.html','scan.html',{'JSQR':jq,'COMMON':common})

@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>קופוני ארוחה - ניהול</title>
-<style>/*STYLE*/</style>
+<style>/*FONTS*/
+/*STYLE*/</style>
 </head>
 <body>
 <header>🍽️ קופוני ארוחה ליישוב · ניהול</header>
@@ -199,19 +200,19 @@ function renderVouchers() {
       el('button', { class: 'sec', onclick: () => showVoucher(v, true) }, 'שלח שוב'));
     if (!v.redeemed_at) acts.append(el('button', { class: 'bad', onclick: () => cancelV(v) }, 'בטל קופון'));
     box.append(el('div', { class: 'item' },
-      el('b', {}, 'משפחת ' + v.family_name), ' · ' + v.business_name + ' ',
+      el('b', {}, 'משפחת ' + fam(v.family_name)), ' · ' + v.business_name + ' ',
       el('span', { class: 'badge ' + cls }, txt),
       el('div', { class: 'muted' }, 'נוצר ' + fmtDate(v.created_at)), acts));
   }
 }
 async function cancelV(v) {
-  if (!confirm('לבטל את הקופון של משפחת ' + v.family_name + '? הקוד יפסיק לעבוד.')) return;
+  if (!confirm('לבטל את הקופון של משפחת ' + fam(v.family_name) + '? הקוד יפסיק לעבוד.')) return;
   try { await rpc('admin_cancel_voucher', { pw: PW, p_id: v.id }); await loadAll(); } catch (e) { alert(errText(e)); }
 }
 
 function checkDup() {
-  const name = $('family').value.trim(), w = $('dupWarn');
-  const prev = name ? vouchers.filter(v => v.family_name === name) : [];
+  const name = fam($('family').value).trim(), w = $('dupWarn');
+  const prev = name ? vouchers.filter(v => fam(v.family_name) === name) : [];
   w.classList.toggle('hidden', !prev.length);
   if (prev.length) w.textContent = '⚠️ משפחת ' + name + ' כבר קיבלה ' + prev.length + ' קופונ' + (prev.length > 1 ? 'ים' : '') + ' (האחרון: ' + fmtDate(prev[0].created_at) + ').';
 }
@@ -219,7 +220,7 @@ $('family').addEventListener('input', checkDup);
 
 $('createBtn').onclick = async () => {
   $('createErr').textContent = '';
-  const family = $('family').value.trim(), biz = $('bizSel').value;
+  const family = fam($('family').value).trim(), biz = $('bizSel').value;
   if (!family) { $('createErr').textContent = 'חסר שם משפחה'; return; }
   if (!biz) { $('createErr').textContent = 'בחר עסק'; return; }
   const exp = $('exp').value ? new Date($('exp').value + 'T23:59:59').toISOString() : null;
@@ -245,31 +246,41 @@ function showVoucher(v, switchTab) {
   drawCard(current).then(() => { $('result').classList.remove('hidden'); $('result').scrollIntoView({ behavior: 'smooth' }); });
 }
 
-async function drawCard(c) {
-  const cv = $('cv'), W = 800, H = 1100, ctx = cv.getContext('2d');
-  cv.width = W; cv.height = H;
-  ctx.direction = 'rtl'; ctx.textAlign = 'center';
-  ctx.fillStyle = '#faf6ef'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#c2571a'; ctx.fillRect(0, 0, W, 190);
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 72px "Segoe UI",Arial,sans-serif';
-  ctx.fillText('שובר ארוחה', W / 2, 120);
-  ctx.fillStyle = '#2b2118'; ctx.font = 'bold 60px "Segoe UI",Arial,sans-serif';
-  ctx.fillText(c.business_name, W / 2, 290);
-  ctx.font = '44px "Segoe UI",Arial,sans-serif'; ctx.fillStyle = '#7a6a5a';
-  ctx.fillText('עבור משפחת ' + c.family, W / 2, 360);
-  const qr = qrcode(0, 'M'); qr.addData(c.token); qr.make();
-  const n = qr.getModuleCount(), box = 380, quiet = 28, size = Math.floor(box / n);
-  const qs = size * n, x0 = (W - qs) / 2, y0 = 410 + quiet;
-  ctx.fillStyle = '#fff'; ctx.fillRect(x0 - quiet, y0 - quiet, qs + 2 * quiet, qs + 2 * quiet);
-  ctx.fillStyle = '#000';
-  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) ctx.fillRect(x0 + k * size, y0 + r * size, size, size);
-  ctx.direction = 'ltr'; ctx.fillStyle = '#2b2118'; ctx.font = 'bold 52px "Courier New",monospace';
-  const t = c.token.replace(/(.{4})/g, '$1 ').trim();
-  ctx.fillText(t, W / 2, y0 + qs + quiet + 75);
-  ctx.direction = 'rtl'; ctx.font = '36px "Segoe UI",Arial,sans-serif'; ctx.fillStyle = '#7a6a5a';
-  ctx.fillText('הציגו את הקוד לבעל העסק לסריקה', W / 2, 995);
-  ctx.fillText('שימוש חד-פעמי' + (c.expires_at ? ' · תקף עד ' + new Date(c.expires_at).toLocaleDateString('he-IL') : ''), W / 2, 1050);
-  $('shareHint').textContent = '';
+const INK='"Heebo",sans-serif', SER='"Frank Ruhl Libre",serif';
+function fam(f){return f.replace(/^\s*משפחת\s+/,'');}
+function leaf(x,px,py,a,l,w,col){x.save();x.translate(px,py);x.rotate(a);x.fillStyle=col;x.beginPath();x.moveTo(0,0);x.quadraticCurveTo(l*.45,-w,l,0);x.quadraticCurveTo(l*.45,w,0,0);x.fill();x.restore();}
+function sprig(x,px,py,rot,s,flip,c1,c2){x.save();x.translate(px,py);x.rotate(rot);x.scale(s*(flip?-1:1),s);
+ x.strokeStyle=c1;x.lineWidth=4;x.lineCap='round';x.beginPath();x.moveTo(0,0);x.quadraticCurveTo(130,-20,270,40);x.stroke();
+ const P=t=>[2*(1-t)*t*130+t*t*270,2*(1-t)*t*-20+t*t*40];
+ for(let i=1;i<=6;i++){const[p,q]=P(i/7);leaf(x,p,q,-.95,74-i*4,17,i%2?c1:c2);leaf(x,p,q,1.15,70-i*4,16,i%2?c2:c1);}
+ leaf(x,270,40,.35,62,15,c1);x.restore();}
+function flower(x,px,py,r,c,mid){x.save();x.translate(px,py);x.fillStyle=c;for(let i=0;i<5;i++){x.save();x.rotate(i*Math.PI*2/5);x.beginPath();x.ellipse(0,-r*.6,r*.42,r*.6,0,0,7);x.fill();x.restore();}x.fillStyle=mid;x.beginPath();x.arc(0,0,r*.24,0,7);x.fill();x.restore();}
+function heart(x,px,py,s,c){x.save();x.translate(px,py);x.scale(s,s);x.fillStyle=c;x.beginPath();x.moveTo(0,9);x.bezierCurveTo(-14,-1,-9,-12,0,-5);x.bezierCurveTo(9,-12,14,-1,0,9);x.fill();x.restore();}
+function txt(x,s,y,font,col,size,max){x.direction='rtl';x.textAlign='center';x.fillStyle=col;const f=z=>font.replace('$',z);x.font=f(size);while(x.measureText(s).width>max&&size>20)x.font=f(--size);x.fillText(s,400,y);}
+function qrBox(x,c,y0,dark,border){const q=qrcode(0,'M');q.addData(c.token);q.make();const n=q.getModuleCount(),z=Math.floor(360/n),qs=z*n,quiet=34,x0=Math.round((800-qs)/2);
+ x.fillStyle='#fff';x.beginPath();x.roundRect(x0-quiet,y0,qs+2*quiet,qs+2*quiet,26);x.fill();if(border){x.strokeStyle=border;x.lineWidth=3;x.stroke();}
+ x.fillStyle=dark;for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))x.fillRect(x0+k*z,y0+quiet+r*z,z,z);return y0+qs+2*quiet;}
+function code(x,c,y,col){x.direction='ltr';x.textAlign='center';x.fillStyle=col;x.font='600 40px "Heebo",monospace';x.fillText(c.token.replace(/(.{4})/g,'$1 ').trim(),400,y);}
+function foot(x,c,y,col){txt(x,'הציגו את הקוד לבעל העסק לסריקה',y,'400 $px '+INK,col,32,660);
+ txt(x,'שימוש חד-פעמי'+(c.expires_at?' · תקף עד '+new Date(c.expires_at).toLocaleDateString('he-IL'):''),y+44,'400 $px '+INK,col,32,660);}
+function start(cv){cv.width=800;cv.height=1200;return cv.getContext('2d');}
+// עיצוב השובר ליולדת (פרחוני). הגופנים מוטמעים בדף כדי שהשובר ייראה זהה בכל מכשיר
+async function drawCard(c){
+ await Promise.all(['500 40px "Frank Ruhl Libre"','700 40px "Frank Ruhl Libre"','400 40px Heebo','600 40px Heebo'].map(f=>document.fonts.load(f,'אב12'))).catch(()=>{});
+ const x=start($('cv'));x.fillStyle='#fbf6f0';x.fillRect(0,0,800,1200);
+ x.strokeStyle='#d9c3b0';x.lineWidth=2;x.beginPath();x.roundRect(30,30,740,1140,28);x.stroke();
+ const g='#8fa38a',h='#b4c2a8';
+ x.save();x.beginPath();x.rect(0,0,800,1200);x.clip();
+ for(const f of[0,1]){const X=f?800:0,d=f?-1:1;sprig(x,X+d*8,120,f?.35:-.35,.85,f,g,h);sprig(x,X+d*70,-6,f?-1.0:1.0,.6,f,h,g);flower(x,X+d*62,78,48,'#e0a594','#b8614a');flower(x,X+d*134,42,29,'#f0cfc2','#c98570');
+  sprig(x,X+d*45,1140,f?1.45:-1.45,.5,f,g,h);sprig(x,X+d*60,1165,f?.1:-.1,.45,f,h,g);flower(x,X+d*52,1148,36,'#e0a594','#b8614a');}
+ x.restore();
+ txt(x,'מזל טוב!',175,'500 $px '+SER,'#b8614a',50,360);
+ txt(x,'שובר ארוחה ליולדת',285,'700 $px '+SER,'#4a3a32',84,680);
+ heart(x,400,330,1.5,'#d98a75');x.strokeStyle='#d9c3b0';x.beginPath();x.moveTo(220,330);x.lineTo(370,330);x.moveTo(430,330);x.lineTo(580,330);x.stroke();
+ txt(x,'למשפחת '+fam(c.family),405,'600 $px '+INK,'#4a3a32',48,660);
+ txt(x,'ארוחה ב'+c.business_name,465,'400 $px '+INK,'#7d6a5f',40,660);
+ const b=qrBox(x,c,510,'#2e241f','#ead9cb');code(x,c,b+62,'#4a3a32');foot(x,c,1052,'#7d6a5f');
+ $('shareHint').textContent = '';
 }
 
 function blobOf() { return new Promise(r => $('cv').toBlob(r, 'image/png')); }
@@ -287,7 +298,7 @@ $('dlBtn').onclick = async () => download(await blobOf(), 'voucher-' + current.f
 $('shareBtn').onclick = async () => {
   const blob = await blobOf();
   const file = new File([blob], 'voucher.png', { type: 'image/png' });
-  const text = 'שלום משפחת ' + current.family + '! 🎁 קיבלתם ארוחה ב' + current.business_name + ' מהיישוב. הציגו את הקוד בעסק לסריקה. שימוש חד-פעמי.';
+  const text = 'שלום משפחת ' + fam(current.family) + ', מזל טוב! 🎁 קיבלתם שובר ארוחה ליולדת ב' + current.business_name + ' מהיישוב. הציגו את הקוד בעסק לסריקה. שימוש חד-פעמי.';
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], text }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
